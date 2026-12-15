@@ -122,6 +122,9 @@ async def get_template(template_id: str):
     return templates_data[template_id]
 
 
+MAX_TOTAL_LABELS = 3000  # public endpoint; rendering blocks the event loop
+
+
 def parse_input(input_text: str, variables: Dict[str, str] = None) -> List[str]:
     """Parse input text into a list of labels."""
     try:
@@ -146,6 +149,11 @@ def parse_input(input_text: str, variables: Dict[str, str] = None) -> List[str]:
                 text = text.replace(f"{{{{ {var_name} }}}}", str(var_value))
 
             labels.extend([text] * quantity)
+            if len(labels) > MAX_TOTAL_LABELS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Too many labels (max {MAX_TOTAL_LABELS} per request)",
+                )
         return labels
     except json.JSONDecodeError as e:
         raise ValueError(f"Invalid input format: {str(e)}")

@@ -37,9 +37,11 @@ No tests or linter are configured (pytest + httpx are installed but unused).
 **Frontend (`templates/index.html`)** — Alpine.js + Tailwind (both from CDN, no build step). Three Alpine components:
 - `variablesManager()` — template variable state, persisted to localStorage
 - `templateSelector()` — loads templates from `/api/templates`, handles switching
-- `labelForm()` — main form state, triggers preview/generate, builds share URLs
+- `labelForm()` — main form state, triggers preview/generate, builds share URLs; "Add Sequence" panel (`seq`, `addSequence()`) builds numbered items like K1…K43 client-side
 
 **Image pipeline:** `parse_input()` substitutes `{{ var }}` placeholders → `create_label_sheets()` renders PIL images at 812×1218px → preview returns base64 PNGs, generate saves to PDF.
+
+The server caps a request at `MAX_TOTAL_LABELS` (3000) total labels → 400.
 
 ## Template System
 

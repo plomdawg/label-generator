@@ -13,6 +13,7 @@
     <script>
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     </script>
+    <style>[x-cloak] { display: none !important; }</style>
 </head>
 
 <body class="bg-gray-100 min-h-screen">
@@ -92,11 +93,70 @@
                                         </div>
                                     </div>
                                 </template>
-                                <button type="button" @click="items.push({ text: '', quantity: 1 })"
-                                    class="mt-2 flex items-center space-x-1 text-blue-500 hover:text-blue-700 focus:outline-none">
-                                    <span>➕</span>
-                                    <span>Add Label</span>
-                                </button>
+                                <div class="mt-2 flex items-center space-x-6">
+                                    <button type="button" @click="items.push({ text: '', quantity: 1 })"
+                                        class="flex items-center space-x-1 text-blue-500 hover:text-blue-700 focus:outline-none">
+                                        <span>➕</span>
+                                        <span>Add Label</span>
+                                    </button>
+                                    <button type="button" @click="showSeq = !showSeq; seqError = ''"
+                                        class="flex items-center space-x-1 text-blue-500 hover:text-blue-700 focus:outline-none">
+                                        <span>🔢</span>
+                                        <span>Add Sequence</span>
+                                    </button>
+                                </div>
+                                <div x-show="showSeq" x-cloak @input.stop @change.stop
+                                    class="mt-2 p-3 border border-gray-300 rounded-md bg-gray-50 space-y-3">
+                                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        <label class="block">
+                                            <span class="text-xs font-medium text-gray-700">Prefix</span>
+                                            <input type="text" x-model="seq.prefix"
+                                                class="w-full px-2 py-1 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        </label>
+                                        <label class="block">
+                                            <span class="text-xs font-medium text-gray-700">Start</span>
+                                            <input type="number" x-model.number="seq.start"
+                                                class="w-full px-2 py-1 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        </label>
+                                        <label class="block">
+                                            <span class="text-xs font-medium text-gray-700">End</span>
+                                            <input type="number" x-model.number="seq.end"
+                                                class="w-full px-2 py-1 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        </label>
+                                        <label class="block">
+                                            <span class="text-xs font-medium text-gray-700">Suffix</span>
+                                            <input type="text" x-model="seq.suffix"
+                                                class="w-full px-2 py-1 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        </label>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-4">
+                                        <label class="flex items-center space-x-2">
+                                            <span class="text-xs font-medium text-gray-700">Copies each</span>
+                                            <input type="number" x-model.number="seq.copies" min="1" max="300"
+                                                class="w-20 px-2 py-1 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        </label>
+                                        <label class="flex items-center space-x-2">
+                                            <input type="checkbox" x-model="seq.pad" class="form-checkbox h-4 w-4 text-blue-500">
+                                            <span class="text-sm text-gray-700">Zero-pad</span>
+                                        </label>
+                                        <label class="flex items-center space-x-2">
+                                            <input type="checkbox" x-model="seq.replace" class="form-checkbox h-4 w-4 text-blue-500">
+                                            <span class="text-sm text-gray-700">Replace current labels</span>
+                                        </label>
+                                    </div>
+                                    <div class="text-sm text-gray-600" x-text="seqSummary()"></div>
+                                    <div class="text-sm text-red-600" x-show="seqError" x-text="seqError"></div>
+                                    <div class="flex space-x-2">
+                                        <button type="button" @click="addSequence()"
+                                            class="bg-blue-500 text-white py-1 px-4 rounded-md hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                            Generate
+                                        </button>
+                                        <button type="button" @click="showSeq = false; seqError = ''"
+                                            class="py-1 px-4 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100 focus:outline-none">
+                                            Cancel
+                                        </button>
+                                    </div>
+                                </div>
                                 <input type="hidden" name="label_data" x-model="JSON.stringify(items)">
                             </div>
                         </div>
@@ -353,6 +413,44 @@
                 columns: 3,
                 fontFamily: 'DejaVuSans',
                 isMobile: false,
+                showSeq: false,
+                seqError: '',
+                seq: { prefix: 'K', start: 1, end: 43, suffix: '', copies: 1, pad: false, replace: true },
+                seqTexts() {
+                    // Returns the label texts, or an error string.
+                    const { prefix, start, end, suffix, copies, pad } = this.seq;
+                    if (!Number.isInteger(start) || !Number.isInteger(end)) return 'Start and End must be whole numbers.';
+                    if (start > end) return 'Start must be less than or equal to End.';
+                    if (end - start + 1 > 500) return 'A sequence can have at most 500 labels.';
+                    if (!Number.isInteger(copies) || copies < 1 || copies > 300) return 'Copies each must be 1–300.';
+                    const width = pad ? String(Math.abs(end)).length : 0;
+                    const texts = [];
+                    for (let n = start; n <= end; n++) {
+                        const num = n < 0 ? '-' + String(-n).padStart(width, '0') : String(n).padStart(width, '0');
+                        texts.push(prefix + num + suffix);
+                    }
+                    return texts;
+                },
+                seqSummary() {
+                    const t = this.seqTexts();
+                    if (typeof t === 'string') return t;
+                    const shown = t.length > 4 ? `${t.slice(0, 3).join(', ')} … ${t[t.length - 1]}` : t.join(', ');
+                    const total = t.length * this.seq.copies;
+                    return `${shown} (${total} label${total === 1 ? '' : 's'})`;
+                },
+                addSequence() {
+                    const t = this.seqTexts();
+                    if (typeof t === 'string') {
+                        this.seqError = t;
+                        return;
+                    }
+                    const newItems = t.map(text => ({ text, quantity: this.seq.copies }));
+                    this.items = this.seq.replace ? newItems : [...this.items, ...newItems];
+                    this.seqError = '';
+                    this.showSeq = false;
+                    this.saveLabelData();
+                    this.updatePreview();
+                },
                 init() {
                     // Store instance globally for template selector access
                     window.labelFormInstance = this;
