@@ -65,10 +65,15 @@ def load_templates() -> Dict[str, Any]:
         }
 
 
+def pacific_today() -> str:
+    """Today's date in Pacific time, formatted M/D/YYYY (e.g. 12/16/2026)."""
+    tz = pytz.timezone("America/Los_Angeles")
+    return datetime.now(tz).strftime("%-m/%-d/%Y")
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    tz = pytz.timezone("America/Los_Angeles")
-    today = datetime.now(tz).strftime("%-m/%-d/%Y")
+    today = pacific_today()
 
     # Get URL parameters for essential settings only
     template_id = request.query_params.get("template", "samples")
@@ -123,6 +128,7 @@ async def get_template(template_id: str):
 
 
 MAX_TOTAL_LABELS = 3000  # public endpoint; rendering blocks the event loop
+MAX_LABEL_CHARS = 4096  # public endpoint; per-label text cap (bounds total volume: 3000 x 4096)
 
 
 def parse_input(input_text: str, variables: Dict[str, str] = None) -> List[str]:
@@ -136,9 +142,8 @@ def parse_input(input_text: str, variables: Dict[str, str] = None) -> List[str]:
         if variables:
             all_vars.update(variables)
 
-        # Always include today's date if not provided
-        if "date" not in all_vars:
-            all_vars["date"] = datetime.now().strftime("%m/%d/%Y")
+        # Date is server-side only: always the Pacific date, client value discarded
+        all_vars["date"] = pacific_today()
 
         for item in items:
             text = item["text"]
@@ -147,6 +152,14 @@ def parse_input(input_text: str, variables: Dict[str, str] = None) -> List[str]:
             # Replace all variables
             for var_name, var_value in all_vars.items():
                 text = text.replace(f"{{{{ {var_name} }}}}", str(var_value))
+
+            # Cap per-label length after substitution: client-supplied variable
+            # values can amplify a small template, so a raw-input cap is not enough.
+            if len(text) > MAX_LABEL_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Label too long (max {MAX_LABEL_CHARS} characters)",
+                )
 
             labels.extend([text] * quantity)
             if len(labels) > MAX_TOTAL_LABELS:

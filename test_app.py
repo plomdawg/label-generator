@@ -1,0 +1,134 @@
+"""Host-side tests for app.py (check: python3 -m pytest -q src/test_app.py).
+
+Stubs the container-only deps (pilmoji, cairosvg) and chdirs into src/ before
+`import app`, so app's relative templates/ static/ templates.json paths resolve
+here and no stray dirs land in the worktree.
+"""
+import json
+import os
+import re
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+os.chdir(Path(__file__).resolve().parent)
+
+
+class _FakePilmoji:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def text(self, *args, **kwargs):
+        pass
+
+
+_pilmoji = types.ModuleType("pilmoji")
+_pilmoji.Pilmoji = _FakePilmoji
+sys.modules.setdefault("pilmoji", _pilmoji)
+sys.modules.setdefault("cairosvg", types.ModuleType("cairosvg"))
+
+import app  # noqa: E402
+from app import parse_input, pacific_today  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+def _windowed(fn):
+    """Call fn() between two pacific_today() reads so a midnight rollover can't flake."""
+    before = pacific_today()
+    result = fn()
+    after = pacific_today()
+    return result, {before, after}
+
+
+class TestPacificToday:
+    def test_format_is_m_slash_d_slash_yyyy(self):
+        assert re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", pacific_today())
+
+
+class TestParseInputDate:
+    def test_client_supplied_date_is_discarded(self):
+        items = json.dumps([{"text": "{{ date }}", "quantity": 1}])
+        labels, window = _windowed(lambda: parse_input(items, {"date": "1/1/1999"}))
+        assert labels[0] in window
+        assert labels[0] != "1/1/1999"
+
+    def test_server_date_injected_when_absent(self):
+        items = json.dumps([{"text": "TUBE {{ date }}", "quantity": 2}])
+        labels, window = _windowed(lambda: parse_input(items))
+        assert len(labels) == 2
+        for label in labels:
+            assert label in {f"TUBE {d}" for d in window}
+
+    def test_other_variables_still_substituted(self):
+        items = json.dumps([{"text": "{{ name }} {{ date }}", "quantity": 1}])
+        labels, window = _windowed(lambda: parse_input(items, {"name": "CSF"}))
+        assert labels[0] in {f"CSF {d}" for d in window}
+
+
+class TestMaxLabelChars:
+    def test_label_at_cap_is_allowed(self):
+        items = json.dumps([{"text": "A" * app.MAX_LABEL_CHARS, "quantity": 1}])
+        labels = parse_input(items)
+        assert len(labels) == 1
+        assert len(labels[0]) == app.MAX_LABEL_CHARS
+
+    def test_label_over_cap_is_rejected(self):
+        items = json.dumps([{"text": "A" * (app.MAX_LABEL_CHARS + 1), "quantity": 1}])
+        with pytest.raises(HTTPException) as exc:
+            parse_input(items)
+        assert exc.value.status_code == 400
+
+    def test_variable_amplification_is_rejected(self):
+        # Tiny literal, but a client-supplied variable value pushes the
+        # post-substitution label over the cap — the raw-input hole.
+        items = json.dumps([{"text": "{{ big }}", "quantity": 1}])
+        with pytest.raises(HTTPException) as exc:
+            parse_input(items, {"big": "B" * (app.MAX_LABEL_CHARS + 1)})
+        assert exc.value.status_code == 400
+
+    def test_preview_over_cap_returns_400(self):
+        client = TestClient(app.app)
+        resp = client.post(
+            "/preview",
+            data={
+                "label_data": json.dumps(
+                    [{"text": "A" * (app.MAX_LABEL_CHARS + 1), "quantity": 1}]
+                ),
+                "font_size": "24",
+                "bold": "true",
+                "rows": "2",
+                "columns": "2",
+                "font_family": "DejaVuSans",
+                "variables": "{}",
+            },
+        )
+        assert resp.status_code == 400
+
+
+class TestPreview:
+    def test_preview_smoke(self):
+        client = TestClient(app.app)
+        resp = client.post(
+            "/preview",
+            data={
+                "label_data": json.dumps([{"text": "hello {{ date }}", "quantity": 1}]),
+                "font_size": "24",
+                "bold": "true",
+                "rows": "2",
+                "columns": "2",
+                "font_family": "DejaVuSans",
+                "variables": "{}",
+            },
+        )
+        assert resp.status_code == 200
+        urls = resp.json()["preview_urls"]
+        assert urls and all(u.startswith("data:image/png;base64,") for u in urls)
