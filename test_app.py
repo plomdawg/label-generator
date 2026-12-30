@@ -74,6 +74,28 @@ class TestParseInputDate:
         assert labels[0] in {f"CSF {d}" for d in window}
 
 
+class TestIndexTodayFeed:
+    def test_index_route_feeds_pacific_today_into_template_context(self):
+        # The editor's read-only date field is seeded from the `today` Jinja
+        # var in the index route (index.html). Spy on TemplateResponse to
+        # capture the context — reverting `"today": today` in the route
+        # fails this test.
+        seen = {}
+        orig = app.templates.TemplateResponse
+
+        def spy(request, name, context, **kwargs):
+            seen["context"] = context
+            return orig(request, name, context, **kwargs)
+
+        app.templates.TemplateResponse = spy
+        try:
+            resp, window = _windowed(lambda: TestClient(app.app).get("/"))
+        finally:
+            app.templates.TemplateResponse = orig
+        assert resp.status_code == 200
+        assert seen["context"]["today"] in window
+
+
 class TestMaxLabelChars:
     def test_label_at_cap_is_allowed(self):
         items = json.dumps([{"text": "A" * app.MAX_LABEL_CHARS, "quantity": 1}])
