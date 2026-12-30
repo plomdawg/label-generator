@@ -24,7 +24,10 @@ make build           # rebuild image
 make shell           # open shell in container
 ```
 
-No tests or linter are configured (pytest + httpx are installed but unused).
+Host-side tests (no Docker needed; stub `pilmoji` + `cairosvg`):
+```bash
+python3 -m pytest -q src/test_app.py src/tests   # from services/label-generator/
+```
 
 ## Architecture
 
@@ -90,4 +93,5 @@ All settings are URL-addressable:
 - **Preview images are Blob URLs** — server returns base64, frontend converts to `URL.createObjectURL()` and revokes old ones to avoid memory leaks.
 - **Template load priority** — URL params preserve existing form data (`skipDataLoad=true`); clicking a template button overwrites form data entirely.
 - **Fonts from system** — DejaVu fonts installed via `fonts-dejavu-core` in the Dockerfile. Comic Sans is `ComicSansMS.ttf`; others follow `DejaVuSans-Bold.ttf` pattern.
-- **No input sanitization needed** — text goes straight to PIL (no HTML rendering), so XSS is not a concern.
+- **Input validation is shared** — `/preview` and `/generate` both call `validate_request()` → 400 on malformed input: `label_data` must be a non-empty JSON array of `{"text": str, "quantity": int >= 1}`, `variables` must be a JSON object, `rows` 1–20, `columns` 1–10, `font_family` in `ALLOWED_FONTS`. `{{ date }}` is injected server-side from `pacific_today()`; a client-supplied date is discarded.
+- **No input sanitization needed beyond validation** — text goes straight to PIL (no HTML rendering), so XSS is not a concern.

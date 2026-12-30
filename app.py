@@ -56,7 +56,7 @@ def load_templates() -> Dict[str, Any]:
                 ],
                 "defaults": {
                     "font_size": 24,
-                    "bold": true,
+                    "bold": True,
                     "rows": 10,
                     "columns": 3,
                     "font_family": "DejaVuSans",
@@ -69,6 +69,65 @@ def pacific_today() -> str:
     """Today's date in Pacific time, formatted M/D/YYYY (e.g. 12/16/2026)."""
     tz = pytz.timezone("America/Los_Angeles")
     return datetime.now(tz).strftime("%-m/%-d/%Y")
+
+
+ALLOWED_FONTS = ("DejaVuSans", "DejaVuSerif", "DejaVuSansMono", "ComicSansMS")
+
+
+def validate_request(
+    label_data: str,
+    rows: int,
+    columns: int,
+    font_family: str,
+    variables: str,
+) -> Dict[str, Any]:
+    """Shared input validation for /preview and /generate; raises 400 on malformed input.
+
+    label_data must be a non-empty JSON array of {"text": str, "quantity": int >= 1};
+    variables must be a JSON object. Returns the parsed variables with the
+    server-side date injected (a client-supplied date is discarded).
+    """
+    try:
+        items = json.loads(label_data)
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid label_data JSON: {e}")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(
+            status_code=400, detail="label_data must be a non-empty JSON array"
+        )
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("text"), str)
+            or not isinstance(item.get("quantity"), int)
+            or isinstance(item.get("quantity"), bool)
+            or item["quantity"] < 1
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail='label_data items must be {"text": str, "quantity": int >= 1}',
+            )
+
+    try:
+        variables_dict = json.loads(variables) if variables else {}
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid variables JSON: {e}")
+    if not isinstance(variables_dict, dict):
+        raise HTTPException(status_code=400, detail="variables must be a JSON object")
+
+    if not 1 <= rows <= 20:
+        raise HTTPException(status_code=400, detail="rows must be between 1 and 20")
+    if not 1 <= columns <= 10:
+        raise HTTPException(status_code=400, detail="columns must be between 1 and 10")
+    if font_family not in ALLOWED_FONTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"font_family must be one of: {', '.join(ALLOWED_FONTS)}",
+        )
+
+    # Date is server-side only: always the Pacific date, client value discarded
+    variables_dict["date"] = pacific_today()
+    return variables_dict
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -277,12 +336,7 @@ async def generate_labels(
 
     print(f"Using font size: {font_size}")
 
-    # Parse variables
-    try:
-        variables_dict = json.loads(variables) if variables else {}
-    except json.JSONDecodeError:
-        variables_dict = {}
-
+    variables_dict = validate_request(label_data, rows, columns, font_family, variables)
     labels = parse_input(label_data, variables_dict)
     sheets = create_label_sheets(
         labels,
@@ -341,12 +395,7 @@ async def preview_labels(
 
     print(f"Using font size: {font_size}")
 
-    # Parse variables
-    try:
-        variables_dict = json.loads(variables) if variables else {}
-    except json.JSONDecodeError:
-        variables_dict = {}
-
+    variables_dict = validate_request(label_data, rows, columns, font_family, variables)
     labels = parse_input(label_data, variables_dict)
     print(f"Parsed labels: {labels}")
 
