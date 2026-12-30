@@ -154,3 +154,30 @@ class TestPreview:
         assert resp.status_code == 200
         urls = resp.json()["preview_urls"]
         assert urls and all(u.startswith("data:image/png;base64,") for u in urls)
+
+
+class TestQuantityNormalization:
+    """Issue #991: after any edit x-model leaves item.quantity as a string, and
+    the server correctly 400s on it. Every send site must therefore serialize
+    normalizedItems() (int quantity, clamped 1–300) instead of the raw items."""
+
+    @staticmethod
+    def _html():
+        return (Path(__file__).resolve().parent / "templates" / "index.html").read_text()
+
+    def test_quantity_input_uses_x_model_number(self):
+        html = self._html()
+        m = re.search(r'<input type="number" x-model(\.number)?="item\.quantity"', html)
+        assert m, "quantity input not found in template"
+        assert m.group(1) == ".number", "quantity input must use x-model.number"
+
+    def test_send_sites_use_normalized_items(self):
+        html = self._html()
+        # Raw item serialization must not remain at any label_data send site.
+        assert "formData.append('label_data', JSON.stringify(this.items))" not in html
+        assert 'x-model="JSON.stringify(items)"' not in html
+        # All three send sites go through normalizedItems().
+        assert 'x-model="JSON.stringify(normalizedItems())"' in html
+        assert html.count("formData.append('label_data', JSON.stringify(this.normalizedItems()))") == 2
+        # The coercion helper exists.
+        assert "normalizedItems()" in html
