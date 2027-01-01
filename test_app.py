@@ -96,6 +96,18 @@ class TestIndexTodayFeed:
         assert seen["context"]["today"] in window
 
 
+class TestIndexSamplePlaceholders:
+    def test_default_samples_keep_literal_placeholders(self):
+        # The default sample items in index.html must survive Jinja rendering
+        # with their `{{ id }}` / `{{ date }}` placeholders intact (escaped as
+        # `{{ '{{' }} … {{ '}}' }}`). The route context has neither `id` nor
+        # `date`, so unescaped placeholders render as empty strings.
+        resp = TestClient(app.app).get("/")
+        assert resp.status_code == 200
+        assert "{{ id }}" in resp.text
+        assert "{{ date }}" in resp.text
+
+
 class TestMaxLabelChars:
     def test_label_at_cap_is_allowed(self):
         items = json.dumps([{"text": "A" * app.MAX_LABEL_CHARS, "quantity": 1}])
